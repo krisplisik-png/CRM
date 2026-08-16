@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole { ADMIN TEACHER PARENT }
+enum EntityStatus { ACTIVE INACTIVE }
+enum GroupStatus { ACTIVE RECRUITING COMPLETED FROZEN }
+enum LessonStatus { SCHEDULED COMPLETED CANCELLED RESCHEDULED }
+enum LessonType { OFFLINE ONLINE }
+enum AttendanceStatus { PRESENT ABSENT SICK EXCUSED MAKEUP }
+enum PaymentStatus { PAID PARTIAL EXPECTED OVERDUE }
+enum PaymentMethod { CASH TRANSFER CARD OTHER }
+enum PaymentPackageStatus { ACTIVE COMPLETED EXPIRED FROZEN }
+enum CreditTransactionType { CREDIT DEBIT REFUND MANUAL_ADJUSTMENT }
+enum MakeupStatus { AVAILABLE SCHEDULED COMPLETED CANCELLED }
+enum RecurrenceScope { INSTANCE FUTURE ALL }
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  role         UserRole
+  teacher      Teacher?
+  parent       Parent?
+  transactions LessonCreditTransaction[] @relation("TransactionCreator")
+  homeworks    Homework[] @relation("HomeworkCreator")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model Teacher {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName String
+  lastName  String
+  phone     String?
+  status    EntityStatus @default(ACTIVE)
+  groups    Group[]
+  lessons   Lesson[]
+  schedules RecurringSchedule[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Parent {
+  id        String   @id @default(cuid())
+  userId    String?  @unique
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  firstName String
+  lastName  String
+  phone     String
+  telegram  String?
+  comment   String?
+  students  Student[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Student {
+  id            String   @id @default(cuid())
+  firstName     String
+  lastName      String
+  birthDate     DateTime?
+  school        String?
+  schoolClass   String?
+  englishLevel  String?
+  status        EntityStatus @default(ACTIVE)
+  parentId      String?
+  parent        Parent?  @relation(fields: [parentId], references: [id], onDelete: SetNull)
+  groups        GroupStudent[]
+  attendance    Attendance[]
+  payments      Payment[]
+  packages      PaymentPackage[]
+  transactions  LessonCreditTransaction[]
+  makeups       Makeup[]
+  adminComment  String?
+  nextPaymentAt DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@index([lastName, firstName])
+}
+
+model Group {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  course      String
+  level       String?
+  teacherId   String
+  teacher     Teacher  @relation(fields: [teacherId], references: [id])
+  classroomId String?
+  classroom   Classroom? @relation(fields: [classroomId], references: [id])
+  status      GroupStatus @default(ACTIVE)
+  startDate   DateTime
+  endDate     DateTime?
+  color       String   @default("#6366f1")
+  students    GroupStudent[]
+  lessons     Lesson[]
+  homeworks   Homework[]
+  schedules   RecurringSchedule[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model GroupStudent {
+  groupId   String
+  studentId String
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  joinedAt  DateTime @default(now())
+  leftAt    DateTime?
+  @@id([groupId, studentId])
+}
+
+model Classroom {
+  id       String @id @default(cuid())
+  name     String @unique
+  capacity Int?
+  lessons  Lesson[]
+  groups   Group[]
+}
+
+model RecurringSchedule {
+  id          String   @id @default(cuid())
+  groupId     String
+  group       Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  teacherId   String
+  teacher     Teacher  @relation(fields: [teacherId], references: [id])
+  weekdays    Int[]
+  startTime   String
+  endTime     String
+  startsAt    DateTime
+  endsAt      DateTime?
+  lessons     Lesson[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Lesson {
+  id                  String   @id @default(cuid())
+  groupId             String
+  group               Group    @relation(fields: [groupId], references: [id])
+  teacherId           String
+  teacher             Teacher  @relation(fields: [teacherId], references: [id])
+  date                 DateTime @db.Date
+  startTime            String
+  endTime              String
+  classroomId          String?
+  classroom            Classroom? @relation(fields: [classroomId], references: [id])
+  type                 LessonType
+  status               LessonStatus @default(SCHEDULED)
+  notes                String?
+  recurringScheduleId  String?
+  recurringSchedule    RecurringSchedule? @relation(fields: [recurringScheduleId], references: [id], onDelete: SetNull)
+  attendance           Attendance[]
+  homeworks            Homework[]
+  creditTransactions   LessonCreditTransaction[]
+  missedMakeups        Makeup[] @relation("MissedLesson")
+  replacementMakeups   Makeup[] @relation("MakeupLesson")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  @@index([date, startTime])
+}
+
+model Attendance {
+  id            String   @id @default(cuid())
+  lessonId      String
+  lesson        Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  studentId     String
+  student       Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  status        AttendanceStatus
+  deductCredit  Boolean  @default(false)
+  teacherComment String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@unique([lessonId, studentId])
+}
+
+model Homework {
+  id          String   @id @default(cuid())
+  lessonId    String
+  lesson      Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  groupId     String
+  group       Group    @relation(fields: [groupId], references: [id])
+  title       String
+  description String
+  link        String?
+  attachment  String?
+  createdById String
+  createdBy   User     @relation("HomeworkCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Payment {
+  id            String   @id @default(cuid())
+  studentId     String
+  student       Student  @relation(fields: [studentId], references: [id])
+  amount        Decimal  @db.Decimal(12, 2)
+  paymentDate   DateTime
+  periodStart   DateTime?
+  periodEnd     DateTime?
+  paymentMethod PaymentMethod
+  status        PaymentStatus
+  comment       String?
+  packages      PaymentPackage[]
+  createdAt     DateTime @default(now())
+  @@index([studentId, paymentDate])
+}
+
+model PaymentPackage {
+  id             String   @id @default(cuid())
+  studentId      String
+  student        Student  @relation(fields: [studentId], references: [id])
+  paymentId      String?
+  payment        Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  name           String
+  totalLessons   Int
+  price          Decimal  @db.Decimal(12, 2)
+  startDate      DateTime
+  expirationDate DateTime?
+  status         PaymentPackageStatus @default(ACTIVE)
+  transactions   LessonCreditTransaction[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  @@index([studentId, status])
+}
+
+model LessonCreditTransaction {
+  id               String   @id @default(cuid())
+  studentId        String
+  student          Student  @relation(fields: [studentId], references: [id])
+  lessonId         String?
+  lesson           Lesson?  @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  paymentPackageId String
+  paymentPackage   PaymentPackage @relation(fields: [paymentPackageId], references: [id])
+  type             CreditTransactionType
+  amount           Int
+  comment          String?
+  createdById      String
+  createdBy        User     @relation("TransactionCreator", fields: [createdById], references: [id])
+  createdAt        DateTime @default(now())
+  @@index([paymentPackageId, createdAt])
+  @@index([studentId, createdAt])
+}
+
+model Makeup {
+  id             String   @id @default(cuid())
+  studentId      String
+  student        Student  @relation(fields: [studentId], references: [id])
+  missedLessonId String
+  missedLesson   Lesson   @relation("MissedLesson", fields: [missedLessonId], references: [id])
+  makeupLessonId String?
+  makeupLesson   Lesson?  @relation("MakeupLesson", fields: [makeupLessonId], references: [id])
+  status         MakeupStatus @default(AVAILABLE)
+  comment        String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
